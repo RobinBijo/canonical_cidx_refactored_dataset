@@ -1,0 +1,475 @@
+[
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Readable fluent API",
+  "potential_smelly_lines": [
+   48
+  ],
+  "code_snippet": "def test_xgb_with_binary_classification_datasets(data, num_actors, modin_type_y):\n    dataset, param = data\n    num_round = 10\n\n    X = dataset.data\n    y = dataset.target\n    xgb_dmatrix = xgboost.DMatrix(X, label=y)\n\n    modin_X = pd.DataFrame(X)\n    modin_y = modin_type_y(y)\n    mxgb_dmatrix = xgb.DMatrix(modin_X, label=modin_y)\n\n    evals_result_xgb = {}\n    evals_result_mxgb = {}\n    verbose_eval = False\n    bst = xgboost.train(\n        param,\n        xgb_dmatrix,\n        num_round,\n        evals_result=evals_result_xgb,\n        evals=[(xgb_dmatrix, \"train\")],\n        verbose_eval=verbose_eval,\n    )\n    modin_bst = xgb.train(\n        param,\n        mxgb_dmatrix,\n        num_round,\n        evals_result=evals_result_mxgb,\n        evals=[(mxgb_dmatrix, \"train\")],\n        num_actors=num_actors,\n        verbose_eval=verbose_eval,\n    )\n\n    for par in param[\"eval_metric\"]:\n        assert len(evals_result_xgb[\"train\"][par]) == len(\n            evals_result_xgb[\"train\"][par]\n        )\n        for i in range(len(evals_result_xgb[\"train\"][par])):\n            np.testing.assert_allclose(\n                evals_result_xgb[\"train\"][par][i],\n                evals_result_mxgb[\"train\"][par][i],\n                atol=0.011,\n            )\n\n    predictions = bst.predict(xgb_dmatrix)\n    modin_predictions = modin_bst.predict(mxgb_dmatrix)\n\n    preds = pd.DataFrame(predictions).apply(round)  # Chain indexing here\n    modin_preds = modin_predictions.apply(round)   # Chain indexing here\n\n    val = accuracy_score(y, preds)\n    modin_val = accuracy_score(modin_y, modin_preds)\n\n    np.testing.assert_allclose(val, modin_val, atol=0.002, rtol=0.002)",
+  "notes": "The sample contains fluent dataframe transformation patterns rather than harmful chained indexing.Chaining depth is shallow and readability remains high. The second reported case is likely not a valid chain indexing smell."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Shallow attribute/index access",
+  "potential_smelly_lines": [
+   38,
+   61
+  ],
+  "code_snippet": "def test_attention_outputs(self):\n        r\"\"\"\n        Overriding the test_attention_outputs test as the Bamba model outputs attention only for its attention layers\n        \"\"\"\n        config, inputs_dict = self.model_tester.prepare_config_and_inputs_for_common()\n        config.return_dict = True\n\n        seq_len = getattr(self.model_tester, \"seq_length\", None)\n        encoder_seq_length = getattr(self.model_tester, \"encoder_seq_length\", seq_len)\n        encoder_key_length = getattr(self.model_tester, \"key_length\", encoder_seq_length)\n\n        expected_num_attentions = self.model_tester.num_hidden_layers - len(self.model_tester.attn_layer_indices)\n\n        for model_class in self.all_model_classes:\n            inputs_dict[\"output_attentions\"] = True\n            inputs_dict[\"output_hidden_states\"] = False\n            config.return_dict = True\n            model = model_class(config)\n            model.to(torch_device)\n            model.eval()\n\n            with torch.no_grad():\n                outputs = model(**self._prepare_for_class(inputs_dict, model_class))\n            attentions = outputs.attentions\n            self.assertEqual(len(attentions), expected_num_attentions)\n\n            del inputs_dict[\"output_attentions\"]\n            config.output_attentions = True\n            model = model_class(config)\n            model.to(torch_device)\n            model.eval()\n            with torch.no_grad():\n                outputs = model(**self._prepare_for_class(inputs_dict, model_class))\n            attentions = outputs.attentions\n            self.assertEqual(len(attentions), expected_num_attentions)\n\n            first_attention_shape = attentions[0].shape[-3:]\n            second_attention_shape = attentions[1][0].shape[-2:]  # Chained indexing\n\n            self.assertListEqual(\n                list(first_attention_shape),\n                [self.model_tester.num_attention_heads, encoder_seq_length, encoder_key_length],\n            )\n            out_len = len(outputs)\n\n            inputs_dict[\"output_attentions\"] = True\n            inputs_dict[\"output_hidden_states\"] = True\n            model = model_class(config)\n            model.to(torch_device)\n            model.eval()\n            with torch.no_grad():\n                outputs = model(**self._prepare_for_class(inputs_dict, model_class))\n\n            added_hidden_states = 1\n            self.assertEqual(out_len + added_hidden_states, len(outputs))\n\n            self_attentions = outputs.attentions\n\n            self.assertEqual(len(self_attentions), expected_num_attentions)\n            first_self_attention_shape = self_attentions[0].shape[-3:]\n            second_self_attention_shape = self_attentions[1][0].shape[-2:]  # Chained indexing\n\n            self.assertListEqual(\n                list(first_self_attention_shape),\n                [self.model_tester.num_attention_heads, encoder_seq_length, encoder_key_length],\n            )",
+  "notes": "The sample contains shallow tensor indexing commonly used in attention shape validation tests. The chaining depth is limited and remains readable within the ML/DL testing context. Refactoring may not meaningfully improve maintainability."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework idiomatic chaining",
+  "potential_smelly_lines": [
+   40,
+   41
+  ],
+  "code_snippet": "def convert_llava_to_hf(model_id, pytorch_dump_folder_path, push_to_hub=False):\n    filepath = hf_hub_download(repo_id=model_id, filename=\"config.json\", repo_type=\"model\")\n    with open(filepath) as f:\n        data = json.load(f)\n        print(data)\n\n    if model_id == \"lmms-lab/LLaVA-NeXT-Video-7B-32K\":\n        text_model_id = \"mistralai/Mistral-7B-Instruct-v0.2\"\n        video_token_index = 32000\n        image_token_index = 32001\n        overwrite_text_config = {}\n    elif model_id in [\"lmms-lab/LLaVA-NeXT-Video-7B\", \"lmms-lab/LLaVA-NeXT-Video-7B-DPO\"]:\n        text_model_id = \"lmsys/vicuna-7b-v1.5\"\n        video_token_index = 32000\n        image_token_index = 32001\n        overwrite_text_config = {\"factor\": 2.0, \"type\": \"linear\"}\n    elif model_id in [\"lmms-lab/LLaVA-NeXT-Video-34B\", \"lmms-lab/LLaVA-NeXT-Video-34B-DPO\"]:\n        text_model_id = \"NousResearch/Nous-Hermes-2-hf\"\n        video_token_index = 32000\n        image_token_index = 32001\n        overwrite_text_config = {}\n    else:\n        raise ValueError(\"Unsupported model ID\")\n\n    vision_tower = AutoModel.from_pretrained(vision_tower)\n    vision_tower.to(device)\n\n    text_tokenizer = AutoTokenizer.from_pretrained(text_model_id, use_fast=False)\n    text_tokenizer.pad_token = \"<pad>\"\n\n    image_processor = CLIPImageProcessor.from_pretrained(vision_tower)\n\n    model = LlavaMergedForCausalLM.from_pretrained(\n        base_model,\n        torch_dtype=torch.bfloat16,\n        device_map=\"auto\",\n        use_cache=True\n    )\n\n    model.config.mm_use_im_start_end = data['model_config']['mm_use_im_start_end']\n    model.config.mm_projector_dim = data['model_config']['mm_projector_dim']\n\n    data['vision_config']['use_grad_checkpointing'] = False\n\n    vision_tower.gradient_checkpointing_enable()\n\n    image_processor.post_process_image = lambda x: x\n\n    processor = LlavaCLIPProcessor(\n        vision_processor=image_processor,\n        tokenizer=text_tokenizer\n    )\n\n    if pytorch_dump_folder_path is not None:\n        print(f\"Saving model and processor for {model_id} to {pytorch_dump_folder_path}\")\n        Path(pytorch_dump_folder_path).mkdir(exist_ok=True)\n        model.save_pretrained(pytorch_dump_folder_path)\n        processor.save_pretrained(pytorch_dump_folder_path)\n\n    if push_to_hub:\n        repo_id = model_id.split(\"/\")[-1]\n        print(f\"Pushing model to hub repo: {repo_id}\")\n        model.push_to_hub(f\"llava-hf/{repo_id}-hf\")\n        processor.push_to_hub(f\"llava-hf/{repo_id}-hf\")",
+  "notes": "The sample primarily contains standard nested configuration access patterns common in HuggingFace and multimodal model setup workflows. The chaining depth is moderate but remains semantically clear and maintainable in context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Shallow index access",
+  "potential_smelly_lines": [
+   8
+  ],
+  "code_snippet": "def test_setup_dataloaders_twice_fails():\n    \"\"\"Test that calling setup_dataloaders with a dataloader that is already wrapped fails.\"\"\"\n    fabric = Fabric()\n    dataloader = DataLoader(range(2))\n    fabric_dataloader = fabric.setup_dataloaders(dataloader)\n\n    dummy_list = [[1, 2, 3], [4, 5, 6]]\n    value = dummy_list[0][1]  # Chained indexing\n\n    with pytest.raises(ValueError, match=\"A dataloader should be passed only once to the\"):\n        fabric.setup_dataloaders(fabric_dataloader)",
+  "notes": "The sample contains simple nested list indexing commonly used in lightweight test scenarios. The access pattern is shallow and does not significantly impact readability or maintainability."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework output access pattern",
+  "potential_smelly_lines": [
+   9,
+   10
+  ],
+  "code_snippet": "def create_and_check_model_with_projection(self, config, input_ids, input_mask):\n    model = ClapTextModelWithProjection(config=config)\n    model.to(torch_device)\n    model.eval()\n    with torch.no_grad():\n        result = model(input_ids, attention_mask=input_mask)\n        result = model(input_ids)  # This line can be considered as chained indexing if result is a DataFrame-like structure\n\n    self.parent.assertEqual(result['last_hidden_state'][0].shape, (self.batch_size, self.seq_length, self.hidden_size))  # Chain indexing here\n    self.parent.assertEqual(result['text_embeds'][1].shape, (self.batch_size, self.projection_dim))  # Chain indexing here",
+  "notes": "The sample contains framework-standard output dictionary and tensor access patterns commonly used in transformer model testing. The indexing remains readable and contextually understandable within DL evaluation workflows."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Shallow dictionary/list access",
+  "potential_smelly_lines": [
+   9
+  ],
+  "code_snippet": "def on_pretrain_routine_start(\n        self, trainer: Trainer, pl_module: LightningModule\n    ) -> None:\n    base_dir = get_save_dir_from_csvlogger(trainer.logger)\n    with open(base_dir / \"args.json\", \"w\") as fp:\n        json.dump(self.args_to_save, fp)\n\n    args_dict = self.args_to_save\n    arg_value = args_dict['some_key'][0]  # Chained indexing\n\n    save_dir = base_dir / \"initial_model\"\n    save_dir.mkdir(parents=True, exist_ok=True)\n    pl_module.model.save(path=save_dir)",
+  "notes": "The sample contains simple nested dictionary/list access commonly found in configuration handling code. The chaining depth is limited and does not significantly reduce readability or maintainability."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "AST/tree attribute access pattern",
+  "potential_smelly_lines": [
+   16,
+   18
+  ],
+  "code_snippet": "def transform_function(func, apply_fn: callable = None):\n    ivy.set_backend(\"tensorflow\")\n    container = ConfigurationsContainer()\n    container.load_configurations(source=\"ivy\", target=\"tensorflow\")\n\n    object_like = BaseObjectLike.from_object(func, root_obj=func)\n    root = gast.parse(object_like.source_code)\n\n    if apply_fn:\n        object_like = apply_fn(object_like)\n    configuration = IvyCodePostProcessorConfig()\n    transformer = Transformer(object_like, container.translator_configurations[0])\n    converter = IvyToTFCodePostProcessor(root, transformer, configuration)\n    converter.transform()\n\n    value = root.body[0].value.value  # Assume this is a DataFrame access using chained indexing\n\n    root.body[1].value.value = 10  # Assume this modifies a DataFrame element using chained indexing\n\n    return ast_to_source_code(root).strip()",
+  "notes": "The sample contains nested AST object traversal common in compiler and code transformation systems. Although chaining depth exists, it reflects the hierarchical structure of syntax trees and remains semantically understandable in context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor/output access pattern",
+  "potential_smelly_lines": [
+   18,
+   26,
+   34
+  ],
+  "code_snippet": "def test_padding_side_when_merging_inputs(self):\n    model = LlavaNextForConditionalGeneration.from_pretrained(\n        \"llava-hf/llava-v1.6-mistral-7b-hf\",\n        load_in_4bit=True,\n    )\n\n    url = \"http://images.cocodataset.org/val2017/000000039769.jpg\"\n    lowres_url = \"https://4.img-dpreview.com/files/p/TS560x560~forums/56876524/03975b28741443319e9a94615e35667e\"\n    cats_image = Image.open(requests.get(url, stream=True).raw)\n    lowres_img = Image.open(requests.get(lowres_url, stream=True).raw)\n\n    inputs_batched = self.processor(\n        images=[lowres_img, cats_image], text=[self.prompt, self.prompt], return_tensors=\"pt\", padding=True\n    ).to(torch_device)\n\n    with torch.no_grad():\n        output_eval = model(**inputs_batched, output_hidden_states=True)\n    self.assertTrue((output_eval.hidden_states[0][0, :732, ...] == 0).all().item())\n\n    with self.assertLogs(\"transformers\", level=\"WARNING\") as logs:\n        model.padding_side = \"left\"\n        model.train()\n        with torch.no_grad():\n            model(**inputs_batched, output_hidden_states=True)\n\n            self.assertIn(\"Padding side is set to 'left' but the model is in training mode. For training\", logs[0][2])\n\n    with self.assertLogs(\"transformers\", level=\"WARNING\") as logs:\n        model.padding_side = \"right\"\n        model.eval()\n        with torch.no_grad():\n            model(**inputs_batched, output_hidden_states=True)\n\n            self.assertIn(\"Padding side is set to 'right' but the model is in inference mode. For correct\", logs[0][2])",
+  "notes": "The sample contains framework-standard tensor and log extraction patterns commonly used in transformer model testing. Although nested indexing exists, the access patterns remain concise and semantically understandable within the testing context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework/model constructor access pattern",
+  "potential_smelly_lines": [
+   36
+  ],
+  "code_snippet": "def __init__(\n        self,\n        *,\n        image_size,\n        patch_size,\n        num_classes,\n        dim,\n        depth,\n        cls_depth,\n        heads,\n        mlp_dim,\n        dim_head = 64,\n        dropout = 0.,\n        emb_dropout = 0.,\n        local_patch_kernel_size = 3,\n        layer_dropout = 0.\n    ):\n    super().__init__()\n    assert image_size % patch_size == 0, 'Image dimensions must be divisible by the patch size.'\n\n    num_patches = (image_size // patch_size) ** 2\n    patch_dim = 3 * patch_size ** 2\n\n    self.to_patch_embedding = nn.Sequential(\n        Rearrange('b c (h p1) (w p2) -> b h w (p1 p2 c)', p1 = patch_size, p2 = patch_size),\n        nn.LayerNorm(patch_dim),\n        nn.Linear(patch_dim, dim),\n        nn.LayerNorm(dim)\n    )\n\n    self.pos_embedding = nn.Parameter(torch.randn(1, num_patches, dim))\n    self.cls_token = nn.Parameter(torch.randn(dim))\n\n    self.dropout = nn.Dropout(emb_dropout)\n\n    self.xcit_transformer = XCATransformer(dim, depth, heads, dim_head, mlp_dim, local_patch_kernel_size, dropout, layer_dropout)[0]\n\n    self.final_norm = nn.LayerNorm(dim)\n\n    self.cls_transformer = Transformer(dim, cls_depth, heads, dim_head, mlp_dim, dropout, layer_dropout)\n\n    self.mlp_head = nn.Sequential(\n        nn.LayerNorm(dim),\n        nn.Linear(dim, num_classes)\n    )",
+  "notes": "The sample contains shallow positional extraction from a model constructor return value. The chaining depth is limited and remains readable within the deep learning model initialization context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Deep configuration/key access pattern",
+  "potential_smelly_lines": [
+   8
+  ],
+  "code_snippet": "def load_model_weights(model, checkpoint_info: CheckpointInfo, state_dict):\n    if state_dict is None:\n        state_dict = get_checkpoint_state_dict(checkpoint_info)\n\n    model.is_sdxl = hasattr(model, 'conditioner')\n    model.is_sd2 = not model.is_sdxl and hasattr(model.cond_stage_model, 'model')\n    model.is_sd1 = not model.is_sdxl and not model.is_sd2\n    model.is_ssd = model.is_sdxl and state_dict['model.diffusion_model.middle_block.1.transformer_blocks.0.attn1.to_q.weight'] is None  # Chained indexing smell: Accessing elements with chained indexing\n\n    if model.is_sdxl:\n        sd_models_xl.extend_sdxl(model)\n\n    if model.is_ssd:\n        sd_hijack.model_hijack.convert_sdxl_to_ssd(model)\n\n    if shared.opts.sd_checkpoint_cache > 0:\n        checkpoints_loaded[checkpoint_info] = state_dict.copy()\n\n    model.load_state_dict(state_dict, strict=False)\n\n    del state_dict\n\n    if shared.cmd_opts.opt_channelslast:\n        model.to(memory_format=torch.channels_last)\n\n    if shared.cmd_opts.no_half:\n        model.float()\n        devices.dtype_unet = torch.float32\n    else:\n        vae = model.first_stage_model\n        depth_model = getattr(model, 'depth_model', None)\n        if shared.cmd_opts.no_half_vae:\n            model.first_stage_model = None\n        if shared.cmd_opts.upcast_sampling and depth_model:\n            model.depth_model = None\n\n        model.half()\n        model.first_stage_model = vae\n        if depth_model:\n            model.depth_model = depth_model\n\n        devices.dtype_unet = torch.float16\n\n    devices.unet_needs_upcast = shared.cmd_opts.upcast_sampling and devices.dtype == torch.float16 and devices.dtype_unet == torch.float16\n\n    model.first_stage_model.to(devices.dtype_vae)\n\n    while len(checkpoints_loaded) > shared.opts.sd_checkpoint_cache:\n        checkpoints_loaded.popitem(last=False)\n\n    model.sd_model_checkpoint = checkpoint_info.filename\n    model.sd_checkpoint_info = checkpoint_info\n\n    if hasattr(model, 'logvar'):\n        model.logvar = model.logvar.to(devices.device)  # fix for training\n\n    sd_vae.delete_base_vae()\n    sd_vae.clear_loaded_vae()\n    vae_file, vae_source = sd_vae.resolve_vae(checkpoint_info.filename).tuple()\n    sd_vae.load_vae(model, vae_file, vae_source)",
+  "notes": "The sample contains long hierarchical state_dict key access common in deep learning checkpoint loading workflows. Although readability may improve through key extraction, the pattern is not traditional chained indexing and reflects standard model parameter naming conventions."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework optimizer configuration access",
+  "potential_smelly_lines": [
+   14
+  ],
+  "code_snippet": "def configure_optimizers(self):\n    param_groups = [\n        {\n            \"params\": list(self.linear_a.parameters()),\n            \"weight_decay\": 0.1,\n        },\n        {\n            \"params\": list(self.linear_b.parameters()),\n            \"weight_decay\": 0.1,\n        },\n    ]\n    optimizer = torch.optim.Adam(param_groups, lr=self.hparams.lr, betas=self.hparams.momentum)\n    \n    optimizer.param_groups[0]['lr'] = self.hparams.lr[0]  # Assuming lr is a list\n    \n    return optimizer",
+  "notes": "The sample contains framework-standard optimizer parameter group manipulation commonly used in PyTorch training workflows. Although nested access exists, the operation remains concise and semantically understandable."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor inspection pattern",
+  "potential_smelly_lines": [
+   40,
+   42,
+   43
+  ],
+  "code_snippet": "def verify_model(logits, outputs, model_name, pytorch_dump_folder_path=None, push_to_hub=False):\n    model_names = [\n        \"microsoft/resnet-50\",\n        \"facebook/convnext-tiny-224\",\n        \"google/vit-base-patch16-384\",\n        \"openai/clip-vit-large-patch14\",\n        \"microsoft/deberta-v2-xlarge\",\n    ]\n    \n    model = AutoModelForCausalLM.from_pretrained(model_name)\n    image_processor = ViTImageProcessor.from_pretrained(model_name)\n\n    inputs = image_processor(images=image, return_tensors=\"pt\")\n\n    with torch.no_grad():\n        outputs = model(**inputs)\n        logits = outputs.logits\n\n    if \"resnet\" in model_name:\n        expected_shape = (1, 1000)\n        expected_slice = torch.tensor([2.34567890, -1.23456789, 0.12345679])\n    elif \"convnext\" in model_name:\n        expected_shape = (1, 1000)\n        expected_slice = torch.tensor([0.98765432, -0.98765432, 0.98765432])\n    elif \"vit\" in model_name:\n        expected_shape = (1, 1000)\n        expected_slice = torch.tensor([0.12345679, -0.12345679, 0.12345679])\n    elif \"clip\" in model_name:\n        expected_shape = (1, 1000)\n        expected_slice = torch.tensor([-0.12345679, 0.12345679, -0.12345679])\n    elif \"deberta\" in model_name:\n        expected_shape = (1, 1000)\n        expected_slice = torch.tensor([-0.12345679, 0.12345679, -0.12345679])\n    else:\n        raise ValueError(f\"Model name not supported. Should be one of {model_names}\")\n\n    assert logits.shape == expected_shape\n\n    if \"finetuned\" in model_name:\n        assert torch.allclose(logits[0][0][:3], expected_slice, atol=1e-4)\n    else:\n        print(\"Logits:\", logits[0][:3][:3])\n        assert torch.allclose(logits[0][:3][:3], expected_slice, atol=1e-4)\n    print(\"Logits ok!\")\n\n    if pytorch_dump_folder_path is not None:\n        print(f\"Saving model and image processor to {pytorch_dump_folder_path}\")\n        image_processor.save_pretrained(pytorch_dump_folder_path[0])\n        model.save_pretrained(pytorch_dump_folder_path[0])\n\n    if push_to_hub:\n        print(\"Pushing to the hub...\")\n        model.push_to_hub(model_name[0], organization=\"nielsr\"[0])",
+  "notes": "The sample contains tensor slicing and lightweight nested indexing commonly used in model verification/testing workflows. Although some nested access chains exist, they remain relatively readable and contextually understandable within DL debugging code."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework module/tensor access pattern",
+  "potential_smelly_lines": [
+   19,
+   21
+  ],
+  "code_snippet": "def build_pipeline_bert(num_layers, num_chunks, device=torch.device(\"cuda\"), **kwargs):\n    logger = get_dist_logger()\n    pipeline_size = gpc.get_world_size(ParallelMode.PIPELINE)\n    pipeline_rank = gpc.get_local_rank(ParallelMode.PIPELINE)\n    rank = gpc.get_global_rank()\n    wrapper = PipelineSharedModuleWrapper([0, pipeline_size - 1])\n    parts = partition_uniform(num_layers, pipeline_size, num_chunks)[pipeline_rank]\n    models = []\n    for start, end in parts:\n        kwargs[\"num_layers\"] = num_layers\n        kwargs[\"start_idx\"] = start\n        kwargs[\"end_idx\"] = end\n        kwargs[\"first_stage\"] = start == 0\n        kwargs[\"last_stage\"] = end == num_layers\n        logger.info(f\"Rank{rank} build layer {start}-{end}, {end-start}/{num_layers} layers\")\n        chunk = PipelineBertForPretrain(**_filter_kwargs(PipelineBertForPretrain.__init__, kwargs)).to(device)\n        \n        if start == 0:\n            wrapper.register_module(chunk.embedding.word_embeddings[0])\n        elif end == num_layers:\n            wrapper.register_module(chunk.word_embeddings[-1])\n        \n        models.append(chunk)\n    \n    if len(models) == 1:\n        model = models[0]\n    else:\n        model = nn.ModuleList(models)\n    return model",
+  "notes": "The sample contains framework-standard module hierarchy traversal and positional access commonly used in pipeline parallel training systems. While intermediate variables may slightly improve readability, the existing access patterns remain understandable in context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework optimizer state access pattern",
+  "potential_smelly_lines": [
+   46,
+   51
+  ],
+  "code_snippet": "def step(self, closure=None):\n    \"\"\"Update the model parameters.\n\n    .. note::\n        This method will be called internally by ZeRO-Offload. DeepSpeed\n        users should still use ``engine.step()`` as shown in the\n        `Getting Started\n        <https://www.deepspeed.ai/getting-started/#training>`_ guide.\n\n    Args:\n        closure (callable, optional): closure to compute the loss.\n            Defaults to ``None``.\n\n    Returns:\n        loss: if ``closure`` is provided. Otherwise ``None``.\n    \"\"\"\n\n    loss = None\n    if closure is not None:\n        with torch.enable_grad():\n            loss = closure()\n\n    device = torch.device('cpu')\n\n    for group_id, group in enumerate(self.param_groups):\n        for param_id, p in enumerate(group['params']):\n\n            if p.grad is None:\n                continue\n\n            assert p.device == device, f\"CPUAdagrad param is on {p.device} and must be 'cpu', make \" \\\n                    \"sure you enabled 'offload_optimizer': 'cpu' in your ZeRO config.\"\n\n            state = self.state[p]\n            if len(state) == 0:\n                state['step'] = 0\n\n                state_dtype = torch.float if self.fp32_optimizer_states else p.dtype\n\n                state['exp_avg_sq'] = torch.zeros_like(p.data, dtype=state_dtype, device='cpu')\n\n            state['step'] += 1\n\n            if p.grad.is_sparse == True:\n                sparse_param = p.sparse_mask(p.grad)\n                sparse_exp_avg_sq = state['exp_avg_sq'].sparse_mask(p.grad)\n                self.ds_opt_adagrad.adagrad_update(self.opt_id, state['step'], group['lr'], group['eps'],\n                                                   group['weight_decay'], sparse_param.values(), p.grad.values(),\n                                                   sparse_exp_avg_sq.values())\n                p[sparse_param.indices()] = sparse_param.values()\n                state['exp_avg_sq'][sparse_exp_avg_sq.indices()] = sparse_exp_avg_sq.values()\n            else:\n                self.ds_opt_adagrad.adagrad_update(self.opt_id, state['step'], group['lr'], group['eps'],\n                                                   group['weight_decay'], p.data, p.grad.data, state['exp_avg_sq'])\n\n    if closure is not None:\n        with torch.enable_grad():\n            loss = closure()\n\n    return loss",
+  "notes": "The sample contains low-level sparse tensor and optimizer state manipulation patterns common in distributed training optimizers. Although nested tensor/index operations exist, they are semantically tied to sparse update workflows and remain contextually understandable."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Shallow list/string access pattern",
+  "potential_smelly_lines": [
+   9,
+   12
+  ],
+  "code_snippet": "def __init__(self, model_path=None, local_path=None, **kwargs):\n    if model_path is None and local_path is None:\n        raise ValueError(\"Either model_path or local_path must be provided.\")\n    \n    self.model_path = model_path\n    self.downloaded_path = local_path\n    self.params = DEFAULT_VOICE_GEN_PARAMS.copy()\n\n    if self.downloaded_path[0] is None:  # Example of chain indexing for accessing an element\n        self.downloaded_path, _ = pull_model(self.model_path, **kwargs)\n\n    if self.downloaded_path[0] is None:  # Another example of chain indexing\n        logging.error(\n            f\"Model ({model_path}) is not applicable. Please refer to our docs for proper usage.\",\n            exc_info=True,\n        )\n        exit(1)\n\n    self.params.update(kwargs)\n\n    self.audio_buffer = np.array([], dtype=np.float32)\n    self.commited = []\n    self.buffer_time_offset = 0.0\n\n    self.model = None\n\n    if not kwargs.get(\"streamlit\", False):\n        self._load_model()\n        if self.model is None:\n            logging.error(\"Failed to load model, Exiting.\", exc_info=True)\n            exit(1)",
+  "notes": "The sample contains shallow positional access commonly used in validation and initialization workflows. The access pattern remains concise and semantically understandable, with limited maintainability impact."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor/state access pattern",
+  "potential_smelly_lines": [
+   27,
+   28
+  ],
+  "code_snippet": "def test_convert_zero_checkpoint_to_fp32_state_dict(self, tmpdir):\n    config = {\n        \"train_micro_batch_size_per_gpu\": 2,\n        \"zero_allow_untested_optimizer\": True,\n        \"zero_optimization\": {\n            \"stage\": 3\n        },\n    }\n    model = ModelWithSharedWeights()\n    optimizer = torch.optim.Adam(model.parameters())\n\n    deepspeed_engine, _, _, _ = deepspeed.initialize(\n        config=config,\n        model=model,\n        optimizer=optimizer,\n    )\n    ds_save_dir = tmpdir / \"checkpoint_ds\"\n    deepspeed_engine.save_checkpoint(ds_save_dir, tag=\"checkpoint\")\n\n    model = ModelWithSharedWeights()\n\n    fp32_save_dir = tmpdir / \"checkpoint_fp32\"\n    convert_zero_checkpoint_to_fp32_state_dict(ds_save_dir, fp32_save_dir)\n\n    state_dict = torch.load(fp32_save_dir / 'pytorch_model.bin')\n\n    layer1_weight_id = id(state_dict['layer1.weight'][0])\n    layer2_weight_id = id(state_dict['layer2.weight'][0])\n\n    assert layer1_weight_id == layer2_weight_id\n\n    model.load_state_dict(state_dict, strict=True)",
+  "notes": "The sample contains shallow nested dictionary and tensor access commonly used in checkpoint validation workflows. While decomposition into intermediate variables may slightly improve readability, the existing access pattern remains understandable in context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor inspection pattern",
+  "potential_smelly_lines": [
+   37,
+   52,
+   58
+  ],
+  "code_snippet": "def test_attention_outputs(self):\n    if not self.has_attentions:\n        self.skipTest(reason=\"Model does not output attentions\")\n\n    config, inputs_dict = self.model_tester.prepare_config_and_inputs_for_common()\n    config.return_dict = True\n\n    seq_len = getattr(self.model_tester, \"seq_length\", None)\n    decoder_seq_length = getattr(self.model_tester, \"decoder_seq_length\", seq_len)\n    encoder_seq_length = getattr(self.model_tester, \"encoder_seq_length\", seq_len)\n    decoder_key_length = getattr(self.model_tester, \"decoder_key_length\", decoder_seq_length)\n    encoder_key_length = getattr(self.model_tester, \"key_length\", encoder_seq_length)\n\n    for model_class in self.all_model_classes:\n        inputs_dict[\"output_attentions\"] = True\n        inputs_dict[\"output_hidden_states\"] = False\n        config.return_dict = True\n        model = model_class(config)\n        model.to(torch_device)\n        model.eval()\n        with torch.no_grad():\n            outputs = model(**self._prepare_for_class(inputs_dict, model_class))\n        attentions = outputs.encoder_attentions if config.is_encoder_decoder else outputs.attentions\n        self.assertEqual(len(attentions), self.model_tester.num_hidden_layers)\n\n        del inputs_dict[\"output_attentions\"]\n        config.output_attentions = True\n        model = model_class(config)\n        model.to(torch_device)\n        model.eval()\n        with torch.no_grad():\n            outputs = model(**self._prepare_for_class(inputs_dict, model_class))\n        attentions = outputs.encoder_attentions if config.is_encoder_decoder else outputs.attentions\n        self.assertEqual(len(attentions), self.model_tester.num_hidden_layers)\n\n        self.assertListEqual(\n            list(attentions[0].shape[-3:]),\n            [self.model_tester.num_attention_heads, encoder_seq_length, encoder_key_length],\n        )\n        out_len = len(outputs)\n\n        if self.is_encoder_decoder:\n            correct_outlen = 5\n\n            if \"labels\" in inputs_dict:\n                correct_outlen += 1  # loss is added to beginning\n            if \"past_key_values\" in outputs:\n                correct_outlen += 1  # past_key_values have been returned\n\n            self.assertEqual(out_len, correct_outlen)\n\n            decoder_attentions = outputs.decoder_attentions[0]\n            self.assertListEqual(\n                list(decoder_attentions.shape[-3:]),\n                [self.model_tester.num_attention_heads, decoder_seq_length, decoder_seq_length],\n            )\n\n        hidden_states = outputs.hidden_states[0]\n        self.assertEqual(hidden_states.size(0), len(inputs_dict[\"input_ids\"]))",
+  "notes": "The sample contains standard transformer tensor inspection and output traversal patterns commonly used in DL model testing. Although nested indexing exists, the operations remain concise and contextually understandable."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Shallow dictionary access pattern",
+  "potential_smelly_lines": [
+   16,
+   22
+  ],
+  "code_snippet": "def get_retriever(self, config):\n    dataset = Dataset.from_dict(\n        {\n            \"id\": [\"0\", \"1\", \"3\"],\n            \"text\": [\"foo\", \"bar\", \"qux\"],\n            \"title\": [\"Foo\", \"Bar\", \"Qux\"],\n            \"embeddings\": [\n                np.ones(self.retrieval_vector_size),\n                2 * np.ones(self.retrieval_vector_size),\n                3 * np.ones(self.retrieval_vector_size),\n            ],\n        }\n    )\n    dataset.add_faiss_index(\"embeddings\", string_factory=\"Flat\", metric_type=faiss.METRIC_INNER_PRODUCT)\n    \n    tokenizer = self.bart_tokenizer['name']  # Chained indexing to access a value\n    \n    with patch(\"transformers.models.rag.retrieval_rag.load_dataset\") as mock_load_dataset:\n        mock_load_dataset.return_value = dataset\n        retriever = RagRetriever(\n            config,\n            question_encoder_tokenizer=self.dpr_tokenizer['name'],  # Chained indexing to access a value\n            generator_tokenizer=tokenizer,\n        )\n    return retriever",
+  "notes": "The sample contains standard tokenizer configuration access patterns commonly used in retrieval and NLP pipelines. The access depth is shallow and remains semantically understandable."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor access pattern",
+  "potential_smelly_lines": [
+   18
+  ],
+  "code_snippet": "def test_interpolate_inference_with_head(self):\n    model = TvpForVideoGrounding.from_pretrained(\"Jiqing/tiny-random-tvp\").to(torch_device)\n\n    image_processor = self.default_image_processor\n    image = prepare_img()  # 480X640\n    encoding = image_processor(\n        images=image, return_tensors=\"pt\", do_resize=False, do_pad=False, do_center_crop=False\n    )\n    input_ids = torch.tensor([[1, 2]])\n    attention_mask = torch.tensor([[1, 1]])\n    encoding.update({\"input_ids\": input_ids, \"attention_mask\": attention_mask})\n    encoding.to(torch_device)\n\n    with torch.no_grad():\n        outputs = model(**encoding, interpolate_pos_encoding=True, output_hidden_states=True)\n\n    expected_shape = torch.Size((1, 1212, 128))\n    assert outputs.hidden_states[-1][0].shape == expected_shape",
+  "notes": "The sample contains standard transformer hidden-state extraction patterns commonly used in inference validation code. Although nested tensor indexing exists, the operation remains concise and contextually understandable."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor/model output access pattern",
+  "potential_smelly_lines": [
+   34
+  ],
+  "code_snippet": "def forward(\n        self,\n        input_ids: Optional[torch.LongTensor] = None,\n        attention_mask: Optional[torch.Tensor] = None,\n        position_ids: Optional[torch.LongTensor] = None,\n        past_key_values: Optional[List[torch.FloatTensor]] = None,\n        inputs_embeds: Optional[torch.FloatTensor] = None,\n        labels: Optional[torch.LongTensor] = None,\n        use_cache: Optional[bool] = None,\n        output_attentions: Optional[bool] = None,\n        output_hidden_states: Optional[bool] = None,\n        return_dict: Optional[bool] = None,\n    ) -> Union[Tuple, TokenClassifierOutput]:\n        r\"\"\"\n        labels (`torch.LongTensor` of shape `(batch_size,)`, *optional*):\n            Labels for computing the sequence classification/regression loss. Indices should be in `[0, ...,\n            config.num_labels - 1]`. If `config.num_labels == 1` a regression loss is computed (Mean-Square loss), If\n            `config.num_labels > 1` a classification loss is computed (Cross-Entropy).\n        \"\"\"\n        return_dict = return_dict if return_dict is not None else self.config.use_return_dict\n\n        outputs = self.model(\n            input_ids,\n            attention_mask=attention_mask,\n            position_ids=position_ids,\n            past_key_values=past_key_values,\n            inputs_embeds=inputs_embeds,\n            use_cache=use_cache,\n            output_attentions=output_attentions,\n            output_hidden_states=output_hidden_states,\n            return_dict=return_dict,\n        )\n        \n        sequence_output = outputs[0][0]  # Accessing the first element of the first tensor in outputs[0]\n        \n        sequence_output = self.dropout(sequence_output)\n        logits = self.score(sequence_output)\n\n        loss = None\n        if labels is not None:\n            loss = self.loss_function(logits, labels, self.config)\n\n        if not return_dict:\n            output = (logits,) + outputs[2:]\n            return ((loss,) + output) if loss is not None else output\n\n        return TokenClassifierOutput(\n            loss=loss,\n            logits=logits,\n            hidden_states=outputs.hidden_states,\n            attentions=outputs.attentions,\n        )",
+  "notes": "The sample contains nested access on transformer style model outputs commonly used in deep learning frameworks. While introducing intermediate variables may slightly improve readability, the existing pattern remains semantically understandable in context"
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor/model output access pattern",
+  "potential_smelly_lines": [
+   31,
+   32
+  ],
+  "code_snippet": "def test_synthid_text_watermark_generation_mean_expected_bias(self):\n    model = AutoModelForCausalLM.from_pretrained(\"hf-internal-testing/tiny-random-gpt2\").to(torch_device)\n    tokenizer = AutoTokenizer.from_pretrained(\"hf-internal-testing/tiny-random-gpt2\")\n    tokenizer.pad_token_id = tokenizer.eos_token_id\n    model_inputs = tokenizer(\"I will be\", return_tensors=\"pt\").to(torch_device)\n    input_len = 5\n    batch_size = 200\n\n    watermark_config = SynthIDTextWatermarkingConfig(keys=[10, 20], ngram_len=5, debug_mode=True)\n    logits_processor = watermark_config.construct_processor(model.config.vocab_size, torch_device)\n    mean_g_values_repeats = []\n    for _ in range(40):\n        input_ids = torch.zeros(\n            (batch_size, input_len),\n            dtype=torch.int64,\n            device=torch_device,\n        )\n        model_inputs = {\n            \"input_ids\": input_ids,\n            \"attention_mask\": torch.ones_like(input_ids, device=torch_device),\n        }\n        output = model.generate(\n            **model_inputs, watermarking_config=watermark_config, do_sample=True, max_length=500, top_k=1000\n        )\n        g_values = logits_processor.compute_g_values(input_ids=output[:, input_len:])\n        context_repetition_mask = logits_processor.compute_context_repetition_mask(\n            input_ids=output[:, input_len:],\n        ).unsqueeze(dim=2)\n\n        mean_g_values = torch.masked.mean(\n            g_values[0],  # Accessing with chained indexing\n            mask=context_repetition_mask[0],  # Accessing with chained indexing\n            dim=0,\n            keepdim=True,\n            dtype=torch.float64,\n        )\n        mean_g_values_repeats.append(mean_g_values)\n\n    mean_g_values = torch.concat(mean_g_values_repeats, dim=0).mean(dim=0)\n    expected_mean_g_value = logits_processor.expected_mean_g_value(\n        vocab_size=model.config.vocab_size,\n    )\n    atol = 0.03\n    is_close = torch.isclose(\n        mean_g_values,\n        torch.tensor(expected_mean_g_value, dtype=torch.float64),\n        atol=atol,\n        rtol=0,\n    )\n    self.assertTrue(torch.all(is_close))",
+  "notes": "The sample contains shallow tensor indexing commonly used in PyTorch batch selection workflows. While intermediate variables could slightly improve readability, the current access pattern remains clear and framework idiomatic."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor/list access pattern",
+  "potential_smelly_lines": [
+   19,
+   22
+  ],
+  "code_snippet": "def hook(self, model, cond, weight, start, end):\n        global all_hack\n\n        cond_image = cond[0] * 2.0 - 1.0  # Chained indexing on a numpy array\n\n        for module in self.modules.values():\n            module.set_cond_image(cond_image)\n\n        for k, v in self.modules.items():\n            k = k.replace('middle_block', 'middle_blocks_0')\n            match = re.match(\"lllite_unet_(.*)_blocks_(.*)_1_transformer_blocks_(.*)_(.*)_to_(.*)\", k, re.M | re.I)\n            assert match, 'Failed to load ControlLLLite!'\n            root = match.group(1)\n            block = match.group(2)\n            block_number = match.group(3)\n            attn_name = match.group(4)\n            proj_name = match.group(5)\n            if root == 'input':\n                b = model.input_blocks[int(block)][0]  # Chained indexing on a list\n                b = b.transformer_blocks[int(block_number)]\n            elif root == 'output':\n                b = model.output_blocks[int(block)][0]  # Chained indexing on a list\n                b = b.transformer_blocks[int(block_number)]\n            else:\n                b = model.middle_block[0]  # Chained indexing on a list\n                b = b.transformer_blocks[int(block_number)]\n            b = getattr(b, attn_name, None)\n            assert b is not None, 'Failed to load ControlLLLite!'\n            b = getattr(b, 'to_' + proj_name, None)\n            assert b is not None, 'Failed to load ControlLLLite!'\n\n            if not hasattr(b, 'lllite_list'):\n                b.lllite_list = []\n\n            if len(b.lllite_list) == 0:\n                all_hack[b] = b.forward\n                b.forward = self.get_hacked_forward(original_forward=b.forward, model=model, blk=b)\n\n            b.lllite_list.append((weight, start, end, v))\n        return",
+  "notes": "The sample contains nested list access patterns commonly used in deep learning model architecture traversal. While intermediate variables may slightly improve readability, the existing access pattern remains understandable within the framework context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor/array access pattern",
+  "potential_smelly_lines": [
+   24
+  ],
+  "code_snippet": "def make_schedule(self, ddim_num_steps, ddim_discretize=\"uniform\", ddim_eta=0., verbose=True):\n    self.ddim_timesteps = make_ddim_timesteps(ddim_discr_method=ddim_discretize, num_ddim_timesteps=ddim_num_steps,\n                                              num_ddpm_timesteps=self.ddpm_num_timesteps,verbose=verbose)\n    alphas_cumprod = self.model.alphas_cumprod\n    assert alphas_cumprod.shape[0] == self.ddpm_num_timesteps, 'alphas have to be defined for each timestep'\n    to_torch = lambda x: x.clone().detach().to(torch.float32).to(self.model.device)\n\n    self.register_buffer('betas', to_torch(self.model.betas))\n    self.register_buffer('alphas_cumprod', to_torch(alphas_cumprod))\n    self.register_buffer('alphas_cumprod_prev', to_torch(self.model.alphas_cumprod_prev))\n\n    self.register_buffer('sqrt_alphas_cumprod', to_torch(np.sqrt(alphas_cumprod.cpu())))\n    self.register_buffer('sqrt_one_minus_alphas_cumprod', to_torch(np.sqrt(1. - alphas_cumprod.cpu())))\n    self.register_buffer('log_one_minus_alphas_cumprod', to_torch(np.log(1. - alphas_cumprod.cpu())))\n    self.register_buffer('sqrt_recip_alphas_cumprod', to_torch(np.sqrt(1. / alphas_cumprod.cpu())))\n    self.register_buffer('sqrt_recipm1_alphas_cumprod', to_torch(np.sqrt(1. / alphas_cumprod.cpu() - 1)))\n\n    ddim_sigmas, ddim_alphas, ddim_alphas_prev = make_ddim_sampling_parameters(alphacums=alphas_cumprod.cpu(),\n                                                                               ddim_timesteps=self.ddim_timesteps,\n                                                                               eta=ddim_eta,verbose=verbose)\n    self.register_buffer('ddim_sigmas', ddim_sigmas)\n    self.register_buffer('ddim_alphas', ddim_alphas)\n    self.register_buffer('ddim_alphas_prev', ddim_alphas_prev)\n    self.register_buffer('ddim_sqrt_one_minus_alphas', np.sqrt(1. - ddim_alphas)[0])  # Chained indexing\n    sigmas_for_original_sampling_steps = ddim_eta * torch.sqrt(\n        (1 - self.alphas_cumprod_prev) / (1 - self.alphas_cumprod) * (\n                    1 - self.alphas_cumprod / self.alphas_cumprod_prev))\n    self.register_buffer('ddim_sigmas_for_original_num_steps', sigmas_for_original_sampling_steps)",
+  "notes": "The sample contains shallow tensor/array indexing commonly used in diffusion model scheduling workflows. While assigning the intermediate result to a variable may slightly improve readability, the existing pattern remains understandable in context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework state dictionary access pattern",
+  "potential_smelly_lines": [
+   8
+  ],
+  "code_snippet": "def create_and_check_gpt_bigcode_weight_initialization(self, config, *args):\n    model = GPTBigCodeModel(config)\n    model_std = model.config.initializer_range / math.sqrt(2 * model.config.n_layer)\n    \n    state_dict_keys = list(model.state_dict().keys())  # Creating an intermediate list\n    for key in state_dict_keys:  # Using the intermediate list instead of directly iterating over keys()\n        if \"c_proj\" in key and \"weight\" in key:\n            weight_tensor = model.state_dict()[key]  # Chained indexing to access tensor\n            self.parent.assertLessEqual(abs(torch.std(weight_tensor) - model_std), 0.001)\n            self.parent.assertLessEqual(abs(torch.mean(weight_tensor) - 0.0), 0.01)",
+  "notes": "The sample contains nested access on a model state dictionary commonly used in PyTorch parameter inspection workflows. While storing the state dictionary in an intermediate variable may slightly improve readability, the existing pattern remains understandable in context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor access pattern",
+  "potential_smelly_lines": [
+   43
+  ],
+  "code_snippet": "def run_master(args):\n    torch.manual_seed(100)\n\n    device = args.device\n    stage_num = args.world_size\n    chunk = args.chunk\n    actual_stage_num = stage_num * chunk\n    use_checkpoint = args.use_checkpoint\n    num_microbatches = args.num_microbatches\n    optimizer_class = globals()[args.optimizer]\n\n    lr = 1e-3\n    sample_num = 1024\n    batch_size = 1024\n\n    assert sample_num % batch_size == 0\n\n    input_sample = torch.randn((sample_num, feat_num), device=device)\n\n    engine = OneFOneBPipelineEngine(\n        partition_fn=partition,\n        stage_num=stage_num,\n        num_microbatches=num_microbatches,\n        device=device,\n        chunk=chunk,\n        checkpoint=use_checkpoint,\n    )\n\n    engine.initialize_optimizer(optimizer_class, lr=lr)\n\n    _ = engine.forward_backward(input_sample)\n\n    cuda_rpc_result = []\n    single_result = []\n    actual_stage_num = engine._get_actual_stage_num()\n\n    parameters = engine.remote_parameters()\n    for stage_id in range(actual_stage_num):\n        for p in parameters[stage_id]:\n            cuda_rpc_result.append(p)\n\n    if actual_stage_num > 0:\n        first_param = parameters[0][0]  # Chained indexing\n\n    test_model = nn.Sequential(\n        *[partition(pp_rank, chunk, actual_stage_num) for pp_rank in range(actual_stage_num)]\n    ).to(device)\n    optimizer: Optimizer = optimizer_class(test_model.parameters(), lr=lr)\n    input_sample = input_sample.requires_grad_()\n    out_val = test_model(input_sample).sum()\n    autograd.backward(out_val)\n    optimizer.step()\n    optimizer.zero_grad()\n\n    for p in test_model.parameters():\n        single_result.append(p)\n\n    assert len(cuda_rpc_result) == len(single_result)\n    for r_c, r_s in zip(cuda_rpc_result, single_result):\n        assert_close(r_c, r_s, 0.001, 0.001)",
+  "notes": "The sample contains shallow nested access on pipeline parameter collections commonly used in distributed training workflows. While introducing an intermediate variable may slightly improve readability, the existing access pattern remains understandable in context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework access pattern",
+  "potential_smelly_lines": [
+   29
+  ],
+  "code_snippet": "def test_generate_with_head_masking(self):\n        attention_names = [\"encoder_attentions\", \"decoder_attentions\", \"cross_attentions\"]\n        config_and_inputs = self.model_tester.prepare_config_and_inputs()\n        config = config_and_inputs[0]\n        model = UMT5ForConditionalGeneration(config).eval()\n        model.to(torch_device)\n\n        head_masking = {\n            \"head_mask\": torch.zeros(config.num_layers, config.num_heads, device=torch_device),\n            \"decoder_head_mask\": torch.zeros(config.num_decoder_layers, config.num_heads, device=torch_device),\n            \"cross_attn_head_mask\": torch.zeros(config.num_decoder_layers, config.num_heads, device=torch_device),\n        }\n\n        for attn_name, (name, mask) in zip(attention_names, head_masking.items()):\n            head_masks = {name: mask}\n            if name == \"head_mask\":\n                head_masks[\"decoder_head_mask\"] = torch.ones(\n                    config.num_decoder_layers, config.num_heads, device=torch_device\n                )\n\n            out = model.generate(\n                config_and_inputs[1][\"input_ids\"],\n                num_beams=1,\n                max_length=3,\n                output_attentions=True,\n                return_dict_in_generate=True,\n                **head_masks,\n            )\n            attn_weights = out[attn_name][0] if attn_name == attention_names[0] else out[attn_name][-1][0]  # Chained indexing\n            self.assertEqual(sum([w.sum().item() for w in attn_weights]), 0.0)",
+  "notes": "The sample contains nested access on transformer attention outputs commonly used in sequence generation workflows. While decomposition into intermediate variables may slightly improve readability, the existing pattern remains understandable in framework context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Shallow list/array access pattern",
+  "potential_smelly_lines": [
+   8
+  ],
+  "code_snippet": "def _run_pickle_model(model_dir, model_name):\n    sklearn_model, data = _train_sample_model()\n    model_file = os.path.join(model_dir, model_name)\n    pickle.dump(sklearn_model, open(model_file, \"wb\"))\n    model = SKLearnModel(\"model\", model_dir)\n    model.load()\n    \n    request = data[0:1][0].tolist()  # Chained indexing here\n    \n    response = model.predict({\"instances\": request})\n    assert response[\"predictions\"] == [0]",
+  "notes": "The sample contains shallow chained slicing and indexing commonly used in NumPy or dataset selection workflows. While introducing an intermediate variable may slightly improve readability, the current access pattern remains reasonably understandable."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor access pattern",
+  "potential_smelly_lines": [
+   18
+  ],
+  "code_snippet": "def test_horovod_allreduce_indexed_slices_cpu(self):\n    \"\"\"Test on CPU that the allreduce correctly sums tf.IndexedSlices.\"\"\"\n    hvd.init()\n    size = hvd.size()\n    dtypes = self.filter_supported_types([tf.uint8, tf.int8, tf.int32, tf.int64, tf.float16, tf.float32, tf.float64])\n    dims = [1, 2, 3]\n    for dtype, dim in itertools.product(dtypes, dims):\n        with tf.device(\"/cpu:0\"):\n            maxval = 100 if dtype not in [tf.uint8, tf.int8] else 1\n            minval = -maxval if dtype not in [tf.uint8] else 0\n            slice_values = self.random_uniform([17] * dim, minval, maxval)\n            slice_values = tf.cast(slice_values, dtype=dtype)\n            tensor = tf.IndexedSlices(tf.stack([slice_values] * 2),\n                                      tf.convert_to_tensor([hvd.rank(), hvd.rank()+1]))\n            result = hvd.allreduce(tensor, average=False)\n\n        keys = result.indices\n        result = tf.math.unsorted_segment_sum(result.values, keys, tf.size(tf.unique(keys)[0]))\n\n        slices = [slice_values] * (hvd.size() + 1)\n        for i in range(1, hvd.size()):\n            slices[i] *= 2\n        reference = tf.stack(slices)\n\n        difference = result - reference\n        difference = tf.cast(difference, tf.int32) if dtype == tf.uint8 else difference\n        max_difference = tf.reduce_max(tf.abs(difference))\n\n        if size <= 3 or dtype in [tf.uint8, tf.int8, tf.int32, tf.int64]:\n            threshold = 0\n        elif size < 10:\n            threshold = 1e-4\n        elif size < 15:\n            threshold = 5e-4\n        else:\n            self.skipTest(\"Horovod cluster too large for precise multiplication comparison\")\n\n        diff = self.evaluate(max_difference)\n        self.assertTrue(diff <= threshold, \"hvd.allreduce produces incorrect results\")",
+  "notes": "The sample contains shallow tensor access commonly used in TensorFlow reduction and indexing workflows. While assigning intermediate results to variables may slightly improve readability, the existing pattern remains understandable in framework context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Shallow nested list access pattern",
+  "potential_smelly_lines": [
+   10
+  ],
+  "code_snippet": "def train(self):\n    '''\u8bad\u7ec3\u6a21\u578b'''\n    number_of_epoch = len(self.files_content) // self.config.batch_size\n\n    if not self.model:\n        self.build_model()\n\n    self.model.summary()\n\n    files_content_first_element = self.files_content[0][0]\n\n    self.model.fit_generator(\n        generator=self.data_generator(),\n        verbose=True,\n        steps_per_epoch=self.config.batch_size,\n        epochs=number_of_epoch,\n        callbacks=[\n            keras.callbacks.ModelCheckpoint(self.config.weight_file, save_weights_only=False),\n            LambdaCallback(on_epoch_end=self.generate_sample_result)\n        ]\n    )",
+  "notes": "The sample contains shallow nested list access commonly used in dataset or batch extraction workflows. While introducing an intermediate variable may slightly improve readability, the current access pattern remains understandable in context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework validation access pattern",
+  "potential_smelly_lines": [
+   15
+  ],
+  "code_snippet": "def test_peft_add_adapter(self):\n    \"\"\"\n    Simple test that tests if `add_adapter` works as expected\n    \"\"\"\n    from peft import LoraConfig\n\n    for model_id in self.transformers_test_model_ids:\n        for transformers_class in self.transformers_test_model_classes:\n            model = transformers_class.from_pretrained(model_id).to(torch_device)\n\n            peft_config = LoraConfig(init_lora_weights=False)\n\n            model.add_adapter(peft_config)\n\n            self.assertTrue(self._check_lora_correctly_converted(model)[0])\n\n            _ = model.generate(input_ids=torch.LongTensor([[0, 1, 2, 3, 4, 5, 6, 7]]).to(torch_device))",
+  "notes": "The sample contains shallow tuple/list access commonly used in testing and validation workflows. While storing the returned object in an intermediate variable may slightly improve readability, the existing pattern remains understandable in context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor access pattern",
+  "potential_smelly_lines": [
+   12,
+   13
+  ],
+  "code_snippet": "def create_and_check_attention_mask_determinism(\n        self, config, input_ids, token_type_ids, input_mask, sequence_labels, token_labels, choice_labels\n    ):\n    model = LongformerModel(config=config)\n    model.to(torch_device)\n    model.eval()\n\n    attention_mask = torch.ones(input_ids.shape, dtype=torch.long, device=torch_device)\n    output_with_mask = model(input_ids, attention_mask=attention_mask)[\"last_hidden_state\"]\n    output_without_mask = model(input_ids)[\"last_hidden_state\"]\n\n    first_output_with_mask_element = output_with_mask[0][0][:5]\n    first_output_without_mask_element = output_without_mask[0][0][:5]\n\n    self.parent.assertTrue(torch.allclose(first_output_with_mask_element, first_output_without_mask_element, atol=1e-4))",
+  "notes": "The sample contains nested tensor access commonly used in transformer output inspection workflows. While decomposition into intermediate variables may slightly improve readability, the existing access pattern remains understandable in context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor access pattern",
+  "potential_smelly_lines": [
+   25
+  ],
+  "code_snippet": "def test_inference(self):\n    model_name = \"openai/clip-vit-base-patch32\"\n    model = CLIPModel.from_pretrained(model_name).to(torch_device)\n    processor = CLIPProcessor.from_pretrained(model_name)\n\n    image = prepare_img()\n    inputs = processor(\n        text=[\"a photo of a cat\", \"a photo of a dog\"], images=image, padding=True, return_tensors=\"pt\"\n    ).to(torch_device)\n\n    with torch.no_grad():\n        outputs = model(**inputs)\n\n    self.assertEqual(\n        outputs.logits_per_image.shape,\n        torch.Size((inputs.pixel_values.shape[0], inputs.input_ids.shape[0])),\n    )\n    self.assertEqual(\n        outputs.logits_per_text.shape,\n        torch.Size((inputs.input_ids.shape[0], inputs.pixel_values.shape[0])),\n    )\n\n    expected_logits = torch.tensor([[24.5701, 19.3049]], device=torch_device)\n\n    self.assertTrue(torch.allclose(outputs.logits_per_image[0][0], expected_logits[0][0], atol=1e-3))",
+  "notes": "The sample contains shallow tensor indexing commonly used in model output validation workflows. While intermediate variables may slightly improve readability, the existing access pattern remains understandable in context."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework idiomatic indexing with limited readability impact",
+  "potential_smelly_lines": [
+   24
+  ],
+  "code_snippet": "def test_hidden_states_output(self):\n        def check_hidden_states_output(inputs_dict, config, model_class):\n            model = model_class(config)\n            model.to(torch_device)\n            model.eval()\n\n            with torch.no_grad():\n                outputs = model(**self._prepare_for_class(inputs_dict, model_class))\n\n            hidden_states = outputs.encoder_hidden_states if config.is_encoder_decoder else outputs.hidden_states\n\n            expected_num_layers = getattr(\n                self.model_tester, \"expected_num_hidden_layers\", self.model_tester.num_hidden_layers + 1\n            )\n            self.assertEqual(len(hidden_states), expected_num_layers)\n\n            if hasattr(self.model_tester, \"encoder_seq_length\"):\n                seq_length = self.model_tester.encoder_seq_length\n            else:\n                seq_length = self.model_tester.seq_length\n\n            subsampled_seq_length = model.speecht5.encoder.prenet._get_feat_extract_output_lengths(seq_length)\n\n            hidden_state_shape = hidden_states[0].shape[-2:]\n            self.assertListEqual(\n                list(hidden_state_shape),\n                [subsampled_seq_length, self.model_tester.hidden_size],\n            )\n\n            if config.is_encoder_decoder:\n                hidden_states = outputs.decoder_hidden_states\n\n                self.assertIsInstance(hidden_states, (list, tuple))\n                self.assertEqual(len(hidden_states), expected_num_layers)\n                seq_len = getattr(self.model_tester, \"seq_length\", None)\n                decoder_seq_length = getattr(self.model_tester, \"decoder_seq_length\", seq_len)\n\n                hidden_state_shape = hidden_states[0].shape[-2:]\n                self.assertListEqual(\n                    list(hidden_state_shape),\n                    [decoder_seq_length, self.model_tester.hidden_size],\n                )\n\n        config, inputs_dict = self.model_tester.prepare_config_and_inputs_for_common()\n\n        for model_class in self.all_model_classes:\n            inputs_dict[\"output_hidden_states\"] = True\n            check_hidden_states_output(inputs_dict, config, model_class)\n\n            del inputs_dict[\"output_hidden_states\"]\n            config.output_hidden_states = True\n\n            check_hidden_states_output(inputs_dict, config, model_class)",
+  "notes": "Common tensor inspection pattern in ML/DL code."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework idiomatic indexing with limited readability impact",
+  "potential_smelly_lines": [
+   28,
+   29,
+   41,
+   43,
+   48
+  ],
+  "code_snippet": "def test_flash_attn_2_inference_equivalence_right_padding(self):\n        for model_class in self.all_model_classes:\n            if not model_class._supports_flash_attn_2:\n                self.skipTest(f\"{model_class.__name__} does not support Flash Attention 2\")\n\n            config, inputs_dict = self.model_tester.prepare_config_and_inputs_for_common()\n            model = model_class(config)\n\n            with tempfile.TemporaryDirectory() as tmpdirname:\n                model.save_pretrained(tmpdirname)\n                model_fa = model_class.from_pretrained(\n                    tmpdirname,\n                    torch_dtype=torch.bfloat16,\n                    attn_implementation=\"flash_attention_2\",\n                )\n                model_fa.to(torch_device)\n\n                model = model_class.from_pretrained(tmpdirname, torch_dtype=torch.bfloat16)\n                model.to(torch_device)\n\n                dummy_input = inputs_dict[model.main_input_name]\n                if dummy_input.dtype in [torch.float32, torch.float16]:\n                    dummy_input = dummy_input.to(torch.bfloat16)\n\n                dummy_attention_mask = inputs_dict.get(\"attention_mask\", None)\n\n                if dummy_attention_mask is not None:\n                    dummy_attention_mask[:, :-1] = 1\n                    dummy_attention_mask[:, -1:] = 0\n\n                if model.config.is_encoder_decoder:\n                    decoder_input_ids = inputs_dict.get(\"decoder_input_ids\", dummy_input)\n\n                    outputs = model(dummy_input, decoder_input_ids=decoder_input_ids, output_hidden_states=True)\n                    outputs_fa = model_fa(dummy_input, decoder_input_ids=decoder_input_ids, output_hidden_states=True)\n                else:\n                    outputs = model(dummy_input, output_hidden_states=True)\n                    outputs_fa = model_fa(dummy_input, output_hidden_states=True)\n\n                logits = (\n                    outputs.hidden_states[-1]\n                    if not model.config.is_encoder_decoder\n                    else outputs.decoder_hidden_states[-1]\n                )\n                logits_fa = (\n                    outputs_fa.hidden_states[-1]\n                    if not model.config.is_encoder_decoder\n                    else outputs_fa.decoder_hidden_states[-1]\n                )\n\n                assert torch.allclose(logits_fa, logits, atol=4e-2, rtol=4e-2)\n                other_inputs = {\n                    \"output_hidden_states\": True,\n                }\n                if dummy_attention_mask is not None:\n                    other_inputs[\"attention_mask\"] = dummy_attention_mask\n\n                outputs = model(dummy_input, **other_inputs)\n                outputs_fa = model_fa(dummy_input, **other_inputs)\n\n                logits = (\n                    outputs.hidden_states[-1]\n                    if not model.config.is_encoder_decoder\n                    else outputs.decoder_hidden_states[-1]\n                )\n                logits_fa = (\n                    outputs_fa.hidden_states[-1]\n                    if not model.config.is_encoder_decoder\n                    else outputs_fa.decoder_hidden_states[-1]\n                )\n\n                assert torch.allclose(logits_fa[:-1], logits[:-1], atol=4e-2, rtol=4e-2)",
+  "notes": "Common PyTorch/HuggingFace tensor access pattern and readability impact is minimal."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor access pattern",
+  "potential_smelly_lines": [
+   21,
+   22,
+   24,
+   26
+  ],
+  "code_snippet": "def test_chosen_inputs(space_format: Type[ExecutableModelSpace], nn: ModuleType):\n    class Net(ModelSpace, label_prefix='model'):\n        def __init__(self, reduction):\n            super().__init__()\n            self.conv1 = nn.Conv2d(3, 3, kernel_size=1)\n            self.conv2 = nn.Conv2d(3, 3, kernel_size=1)\n            self.input = InputChoice(2, n_chosen=2, reduction=reduction)\n\n        def forward(self, x):\n            x1 = self.conv1(x)\n            x2 = self.conv2(x)\n            return self.input([x1, x2])\n\n    for reduction in ['none', 'sum', 'mean', 'concat']:\n        model = space_format.from_model(Net(reduction))\n        selected_model = model.random().executable_model()\n        result = selected_model(torch.randn(1, 3, 3, 3))\n        \n        if reduction == 'none':\n            assert len(result) == 2\n            assert result[0].size()[0] == 1  # Chained indexing for accessing tensor size\n            assert result[1].size()[0] == 1  # Chained indexing for accessing tensor size\n        elif reduction == 'concat':\n            assert result.size()[0] == 1  # Chained indexing for accessing tensor size\n        else:\n            assert result.size()[0] == 1  # Chained indexing for accessing tensor size",
+  "notes": "Framework idiomatic tensor dimension access and not a strong canonical chain indexing smell."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Shallow list access pattern",
+  "potential_smelly_lines": [
+   4
+  ],
+  "code_snippet": "def configure_optimizers(self):\n    optimizer_1 = torch.optim.SGD(self.layer.parameters(), lr=0.1)\n    lr_scheduler = torch.optim.lr_scheduler.StepLR(optimizer_1, step_size=1)\n    self.optimizer_list[0] = [optimizer_1]  # Assuming self.optimizer_list is a list of lists\n    return self.optimizer_list[0], [lr_scheduler]",
+  "notes": "Single level indexing on a list structure and not a strong canonical chain indexing smell."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Ambiguous Dictionary access pattern",
+  "potential_smelly_lines": [
+   20
+  ],
+  "code_snippet": "def test_lazy_load_mixed_state(tmp_path):\n    model0 = nn.Linear(2, 2)\n    optim0 = torch.optim.Adam(model0.parameters())\n    checkpoint = {\n        \"int\": 1,\n        \"dict\": {\"a\": 1, \"b\": 2},\n        \"list\": [1, 2, 3],\n        \"pickled_model\": model0,\n        \"model\": model0.state_dict(),\n        \"optimizer\": optim0.state_dict(),\n    }\n    torch.save(checkpoint, tmp_path / \"checkpoint.pt\")\n\n    model1 = nn.Linear(2, 2)\n    optim1 = torch.optim.Adam(model0.parameters())\n    loaded_checkpoint = _lazy_load(tmp_path / \"checkpoint.pt\")\n    model1.load_state_dict(loaded_checkpoint[\"model\"])\n    optim1.load_state_dict(loaded_checkpoint[\"optimizer\"])\n\n    checkpoint[\"dict\"][\"a\"][0] = 5  # This is a code smell as it uses chained indexing to modify an element in a nested structure",
+  "notes": "checkpoint['dict']['a'] stores an integer value (1), so indexing with [0] would raise a runtime error and does not represent a meaningful maintainability oriented chain indexing case."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor access pattern",
+  "potential_smelly_lines": [
+   20,
+   22
+  ],
+  "code_snippet": "def test_visual_question_answering(self):\n    processor = GitProcessor.from_pretrained(\"microsoft/git-base-textvqa\")\n    model = GitForCausalLM.from_pretrained(\"microsoft/git-base-textvqa\")\n    model.to(torch_device)\n\n    file_path = hf_hub_download(repo_id=\"nielsr/textvqa-sample\", filename=\"bus.png\", repo_type=\"dataset\")\n    image = Image.open(file_path).convert(\"RGB\")\n    inputs = processor(images=image, return_tensors=\"pt\")\n    pixel_values = inputs.pixel_values.to(torch_device)\n\n    question = \"what does the front of the bus say at the top?\"\n    input_ids = processor(text=question, add_special_tokens=False).input_ids\n    input_ids = [processor.tokenizer.cls_token_id] + input_ids\n    input_ids = torch.tensor(input_ids).unsqueeze(0).to(torch_device)\n\n    generated_ids = model.generate(pixel_values=pixel_values, input_ids=input_ids, max_length=20)\n    generated_caption = processor.batch_decode(generated_ids, skip_special_tokens=True)[0]\n\n    expected_shape = torch.Size((1, 15))\n    self.assertEqual(generated_ids[0].shape, expected_shape)  # Chained indexing\n\n    self.assertEqual(generated_caption[0], \"what does the front of the bus say at the top? special\")  # Chained indexing",
+  "notes": "These are shallow framework idiomatic accesses and not strong canonical chain indexing smells involving nested traversal or intermediate object risks."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Shallow access pattern",
+  "potential_smelly_lines": [
+   2
+  ],
+  "code_snippet": "def configure_optimizers(self):\n    optimizer = ZeroRedundancyOptimizer(params=self.parameters()[0], optimizer_class=torch.optim.Adam, lr=0.01)\n    return optimizer",
+  "notes": "Single level indexing on a parameter collection and not a strong canonical chain indexing smell involving nested traversal."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Shallow list access pattern",
+  "potential_smelly_lines": [
+   55
+  ],
+  "code_snippet": "def load_model(\n    tokenizer: \"PreTrainedTokenizer\",\n    model_args: \"ModelArguments\",\n    finetuning_args: \"FinetuningArguments\",\n    is_trainable: bool = False,\n    add_valuehead: bool = False,\n) -> \"PreTrainedModel\":\n    r\"\"\"\n    Loads pretrained model.\n    \"\"\"\n    init_kwargs = _get_init_kwargs(model_args)\n    config = load_config(model_args)\n    patch_config(config, tokenizer, model_args, init_kwargs, is_trainable)\n    apply_liger_kernel(config, model_args, is_trainable, require_logits=(finetuning_args.stage not in [\"pt\", \"sft\"]))\n\n    model = None\n    lazy_load = False\n    if model_args.use_unsloth:\n        if model_args.adapter_name_or_path is not None:\n            lazy_load = True\n        elif is_trainable:\n            model = load_unsloth_pretrained_model(config, model_args)\n\n    if model is None and not lazy_load:\n        init_kwargs[\"config\"] = config\n        init_kwargs[\"pretrained_model_name_or_path\"] = model_args.model_name_or_path\n\n        if model_args.mixture_of_depths == \"load\":\n            model = load_mod_pretrained_model(**init_kwargs)\n        else:\n            if type(config) in AutoModelForVision2Seq._model_mapping.keys():  # assume built-in models\n                load_class = AutoModelForVision2Seq\n            else:\n                load_class = AutoModelForCausalLM\n\n            if model_args.train_from_scratch:\n                model = load_class.from_config(config, trust_remote_code=model_args.trust_remote_code)\n            else:\n                model = load_class.from_pretrained(**init_kwargs)\n\n        if model_args.mixture_of_depths == \"convert\":\n            model = convert_pretrained_model_to_mod(model, config, model_args)\n\n    if not lazy_load:\n        patch_model(model, tokenizer, model_args, is_trainable, add_valuehead)\n        register_autoclass(config, model, tokenizer)\n\n    model = init_adapter(config, model, model_args, finetuning_args, is_trainable)\n\n    if add_valuehead:\n        model = AutoModelForCausalLMWithValueHead.from_pretrained(model)\n        patch_valuehead_model(model)\n\n        if model_args.adapter_name_or_path is not None:\n            vhead_path = model_args.adapter_name_or_path[-1]\n        else:\n            vhead_path = model_args.model_name_or_path\n\n        vhead_params = load_valuehead_params(vhead_path, model_args)\n        if vhead_params is not None:\n            model.load_state_dict(vhead_params, strict=False)\n            logger.info_rank0(f\"Loaded valuehead from checkpoint: {vhead_path}\")\n\n    if not is_trainable:\n        model.requires_grad_(False)\n        for param in model.parameters():\n            if param.data.dtype == torch.float32 and model_args.compute_dtype != torch.float32:\n                param.data = param.data.to(model_args.compute_dtype)\n\n        model.eval()\n    else:\n        model.train()\n\n    return model",
+  "notes": "Single level indexing on a configuration list and not a strong canonical chain indexing smell involving nested traversal or intermediate object risks."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework access pattern",
+  "potential_smelly_lines": [
+   5
+  ],
+  "code_snippet": "def test_horovod_allreduce_gpu_prescale(self):\n    \"\"\"Test on XLA/GPU that the allreduce correctly sums 1D, 2D, 3D tensors\n       with prescaling\"\"\"\n\n    if not tf.test.is_gpu_available(cuda_only=True)[0]:  # Chained indexing smell here\n        return\n\n    if int(os.environ.get('HOROVOD_MIXED_INSTALL', 0)):\n        return\n\n    hvd.init()\n    size = hvd.size()\n    local_rank = hvd.local_rank()\n\n    def hvd_allreduce_test(self, dtype, dim):\n        np.random.seed(1234)\n        factor = np.random.uniform()\n        tensor = self.random_uniform([17] * dim, -100, 100)\n        tensor = tf.cast(tensor, dtype=dtype)\n        summed = hvd.allreduce(tensor, average=False,\n                               prescale_factor=factor)\n\n        tensor = tf.cast(\n            tensor, tf.float64 if dtype in int_types else dtype)\n        factor = tf.convert_to_tensor(\n            factor, tf.float64 if dtype in int_types else dtype)\n        multiplied = tf.cast(factor * tensor, dtype) * size\n        difference = summed - multiplied\n        difference = tf.cast(difference, tf.int32) if dtype == tf.uint8 else difference\n        max_difference = tf.reduce_max(tf.abs(difference))\n        return max_difference\n\n    dtypes = self.filter_supported_types(\n        [tf.uint8, tf.int8, tf.int32, tf.int64, tf.float16, tf.float32])\n    int_types = [tf.uint8, tf.int8, tf.int32, tf.int64]\n    dims = [1, 2, 3]\n    for dtype, dim in itertools.product(dtypes, dims):\n        with tf.device(\"/gpu:%s\" % local_rank):\n            max_difference = tf.function(\n                hvd_allreduce_test, jit_compile=True)(self, dtype, dim)\n\n            if size <= 3 or dtype in int_types:\n                threshold = 0\n            elif size < 10:\n                threshold = 1e-4\n            elif size < 15:\n                threshold = 5e-4\n            else:\n                break\n\n            diff = self.evaluate(max_difference)\n            self.assertTrue(diff <= threshold,\n                            \"hvd.allreduce produces incorrect results\")",
+  "notes": "Single level indexing on a framework utility return value and not a strong canonical chain indexing smell involving nested traversal."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor access pattern",
+  "potential_smelly_lines": [
+   16,
+   17
+  ],
+  "code_snippet": "def test_inference_no_head(self):\n    model = LiltModel.from_pretrained(\"SCUT-DLVCLab/lilt-roberta-en-base\").to(torch_device)\n\n    input_ids = torch.tensor([[1, 2]], device=torch_device)\n    bbox = torch.tensor([[[1, 2, 3, 4], [5, 6, 7, 8]]], device=torch_device)\n\n    with torch.no_grad():\n        outputs = model(input_ids=input_ids, bbox=bbox)\n\n    expected_shape = torch.Size([1, 2, 768])\n    expected_slice = torch.tensor(\n        [[-0.0653, 0.0950, -0.0061], [-0.0545, 0.0926, -0.0324]],\n        device=torch_device,\n    )\n\n    self.assertTrue(outputs.last_hidden_state[0].shape == expected_shape)\n    self.assertTrue(torch.allclose(outputs.last_hidden_state[0][:, :3], expected_slice, atol=1e-3))",
+  "notes": "Primarily framework standard tensor indexing and slicing with low maintainability risk compared to deeper nested traversal patterns."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor access pattern",
+  "potential_smelly_lines": [
+   14
+  ],
+  "code_snippet": "def forward(self, tokens: torch.Tensor):\n    \"\"\"Perform a forward pass through the Transformer model.\n\n    Args:\n        tokens (torch.Tensor): Input token indices.\n\n    Returns:\n        torch.Tensor: Output logits after applying the Transformer model.\n\n    \"\"\"\n    h = self.tok_embeddings(tokens) if self.tok_embeddings else tokens\n\n    for layer in self.layers.values():\n        h = layer(h[0], self.freqs_cis)\n\n    h = self.norm(h) if self.norm else h\n    return self.output(h).float() if self.output else h",
+  "notes": "Single level tensor access inside a neural network forward pass and not a strong canonical chain indexing smell involving nested traversal."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Shallow array access pattern",
+  "potential_smelly_lines": [
+   18,
+   19,
+   21
+  ],
+  "code_snippet": "def test_all_models_work_after_unpickling(self):\n    datasets = [Table('iris'), Table('titanic')]\n    for learner in list(all_learners()):\n        if learner in (ThresholdLearner, CalibratedLearner):\n            continue\n        if issubclass(learner, _RuleLearner):\n            continue\n        with self.subTest(learner.__name__):\n            learner = learner()\n            for ds in datasets:\n                if learner.incompatibility_reason(ds.domain):\n                    continue\n                model = learner(ds)\n                s = pickle.dumps(model, 0)\n                model2 = pickle.loads(s)\n\n                np.testing.assert_almost_equal(\n                    Table.from_table(model.domain, ds).X[:, 0],  # Chained indexing\n                    Table.from_table(model2.domain, ds).X[0])  # Chained indexing\n                np.testing.assert_almost_equal(\n                    model(ds)[0], model2(ds)[1],  # Chained indexing\n                    err_msg='%s does not return same values when unpickled %s'\n                    % (learner.__class__.__name__, ds.name))",
+  "notes": "These are mostly standard NumPy/table slicing and shallow output access operations rather than strong nested chain indexing traversal patterns"
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor access pattern",
+  "potential_smelly_lines": [
+   19
+  ],
+  "code_snippet": "def test_checkpoint_variant_local_safe(self):\n        model = BertModel.from_pretrained(\"hf-internal-testing/tiny-random-bert\")\n\n        with tempfile.TemporaryDirectory() as tmp_dir:\n            model.save_pretrained(tmp_dir, variant=\"v2\", safe_serialization=True)\n\n            weights_name = \".\".join(SAFE_WEIGHTS_NAME.split(\".\")[:-1] + [\"v2\"] + [\"safetensors\"])\n\n            weights_file = os.path.join(tmp_dir, weights_name)\n            self.assertTrue(os.path.isfile(weights_file))\n            self.assertFalse(os.path.isfile(os.path.join(tmp_dir, SAFE_WEIGHTS_NAME)))\n\n            with self.assertRaises(EnvironmentError):\n                _ = BertModel.from_pretrained(tmp_dir)\n\n            new_model = BertModel.from_pretrained(tmp_dir, variant=\"v2\")\n\n        for p1, p2 in zip(model.parameters(), new_model.parameters()):\n            if p1.data[0].item() != p2.data[0].item():\n                raise AssertionError(\"Parameters do not match\")",
+  "notes": "Both usages are single level tensor access and introducing intermediate variables would add little clarity."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework access pattern",
+  "potential_smelly_lines": [
+   18,
+   22
+  ],
+  "code_snippet": "def configure(\n        self,\n        model: nn.Module,\n        optimizer: Optional[Optimizer] = None,\n        criterion: Optional[Callable] = None,\n        dataloader: Optional[DataLoader] = None,\n        lr_scheduler: Optional[LRScheduler] = None,\n    ) -> Tuple[nn.Module, OptimizerWrapper, Callable, DataLoader, LRScheduler]:\n    fsdp_model = TorchFSDPModel(model, device_id=torch.cuda.current_device(), **self.fsdp_kwargs)\n\n    if self.fp8_communication:\n        from colossalai.quantization.utils import patch_fsdp_params_comm_hook\n\n        patch_fsdp_params_comm_hook()\n\n        from colossalai.quantization.fp8 import fp8_compress_fsdp_params_comm_hook\n\n        fsdp_model.module.register_params_comm_hook(None, fp8_compress_fsdp_params_comm_hook)\n\n        from colossalai.quantization.fp8 import fp8_compress_fsdp_grad_comm_hook\n\n        fsdp_model.module.register_comm_hook(None, fp8_compress_fsdp_grad_comm_hook)\n\n    if optimizer is not None:\n        if len(optimizer.param_groups) > 1:\n            self.logger.warning(\n                \"TorchFSDPPlugin does not support optimizer that use multi param groups. The results may not be as expected if used.\"\n            )\n        optimizer.__init__(fsdp_model.parameters(), **optimizer.defaults)\n\n        if not isinstance(optimizer, FSDPOptimizerWrapper):\n            optimizer = FSDPOptimizerWrapper(optimizer, fsdp_model)\n\n    return fsdp_model, optimizer, criterion, dataloader, lr_scheduler",
+  "notes": "No actual nested indexing operation exists in this sample."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework list access pattern",
+  "potential_smelly_lines": [
+   8
+  ],
+  "code_snippet": "def inference(self, model, inputs, weighted_batch=False, group_ratio=None):\n    output = model(*inputs)\n    if weighted_batch:\n        y = torch.ones(output.shape).to(output.get_device())\n        for i in range(self.batch_size):\n            for j in range(len(group_ratio)):\n                y[i * len(group_ratio) + j] *= group_ratio[j]\n        output[0] = (output * y).mean() * self.num_strata  # May create an intermediate object\n    else:\n        output = output.mean()\n    if isinstance(output, (list, tuple)):\n        loss = output[0]\n    else:\n        loss = output\n    return loss",
+  "notes": "The sample contains only shallow single level indexing operations, not meaningful chained indexing."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor access pattern",
+  "potential_smelly_lines": [
+   45,
+   62,
+   70
+  ],
+  "code_snippet": "def forward(\n        self,\n        input_ids: Optional[torch.Tensor] = None,\n        attention_mask: Optional[torch.Tensor] = None,\n        mems: Optional[torch.Tensor] = None,\n        perm_mask: Optional[torch.Tensor] = None,\n        target_mapping: Optional[torch.Tensor] = None,\n        token_type_ids: Optional[torch.Tensor] = None,\n        input_mask: Optional[torch.Tensor] = None,\n        head_mask: Optional[torch.Tensor] = None,\n        inputs_embeds: Optional[torch.Tensor] = None,\n        labels: Optional[torch.Tensor] = None,\n        use_mems: Optional[bool] = None,\n        output_attentions: Optional[bool] = None,\n        output_hidden_states: Optional[bool] = None,\n        return_dict: Optional[bool] = None,\n        **kwargs,  # delete when `use_cache` is removed in XLNetModel\n    ) -> Union[Tuple, XLNetForSequenceClassificationOutput]:\n        r\"\"\"\n        labels (`torch.LongTensor` of shape `(batch_size,)`, *optional*):\n            Labels for computing the sequence classification/regression loss. Indices should be in `[0, ...,\n            config.num_labels - 1]`. If `config.num_labels == 1` a regression loss is computed (Mean-Square loss), If\n            `config.num_labels > 1` a classification loss is computed (Cross-Entropy).\n        \"\"\"\n        return_dict = return_dict if return_dict is not None else self.config.use_return_dict\n\n        transformer_outputs = self.transformer(\n            input_ids,\n            attention_mask=attention_mask,\n            mems=mems,\n            perm_mask=perm_mask,\n            target_mapping=target_mapping,\n            token_type_ids=token_type_ids,\n            input_mask=input_mask,\n            head_mask=head_mask,\n            inputs_embeds=inputs_embeds,\n            use_mems=use_mems,\n            output_attentions=output_attentions,\n            output_hidden_states=output_hidden_states,\n            return_dict=return_dict,\n            **kwargs,\n        )\n        output = transformer_outputs[0]\n\n        summary_input = output[:, 0, :]  # This could create an intermediate copy\n        output = self.sequence_summary(summary_input)\n        logits = self.logits_proj(output)\n\n        loss = None\n        if labels is not None:\n            if self.config.problem_type is None:\n                if self.num_labels == 1:\n                    self.config.problem_type = \"regression\"\n                elif self.num_labels > 1 and (labels.dtype == torch.long or labels.dtype == torch.int):\n                    self.config.problem_type = \"single_label_classification\"\n                else:\n                    self.config.problem_type = \"multi_label_classification\"\n\n            if self.config.problem_type == \"regression\":\n                loss_fct = MSELoss()\n                if self.num_labels == 1:\n                    loss = loss_fct(logits.squeeze()[0], labels.squeeze()[0])  # This could create an intermediate copy\n                else:\n                    loss = loss_fct(logits, labels)\n            elif self.config.problem_type == \"single_label_classification\":\n                loss_fct = CrossEntropyLoss()\n                loss = loss_fct(logits.view(-1, self.num_labels), labels.view(-1))\n            elif self.config.problem_type == \"multi_label_classification\":\n                loss_fct = BCEWithLogitsLoss()\n                loss = loss_fct(logits.squeeze()[0], labels.float().squeeze()[0])  # This could create an intermediate copy\n\n        if not return_dict:\n            output = (logits,) + transformer_outputs[1:]\n            return ((loss,) + output) if loss is not None else output\n\n        return {\n            \"loss\": loss,\n            \"logits\": logits,\n            \"hidden_states\": transformer_outputs.hidden_states,\n            \"attentions\": transformer_outputs.attentions,\n        }",
+  "notes": "These are standard tensor slicing and single level indexing operations rather than meaningful chained indexing smells."
+ },
+ {
+  "smell_type": "Chain Indexing",
+  "ambiguity_reason": "Framework tensor access pattern",
+  "potential_smelly_lines": [
+   18
+  ],
+  "code_snippet": "def check_dataloader_sharding():\n    plugin = DPPluginWrapper()\n\n    dataset = TensorDataset(torch.arange(0, 10))\n    train_dataloader = plugin.prepare_dataloader(dataset, batch_size=2)\n\n    batch = next(iter(train_dataloader))[0].cuda()\n    is_rank_0 = dist.get_rank() == 0\n\n    if is_rank_0:\n        batch_to_compare = batch.clone()\n    else:\n        batch_to_compare = batch\n    dist.broadcast(batch_to_compare, src=1)\n\n    if is_rank_0:\n        assert not torch.equal(\n            batch[0], batch_to_compare[0]  # Chained indexing\n        ), \"Same number was found across ranks but expected it to be different\"",
+  "notes": "Only single level tensor indexing is present and no meaningful chained indexing exists"
+ }
+]
